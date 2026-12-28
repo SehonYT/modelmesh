@@ -969,8 +969,21 @@ switch (cmd) {
     try {
       const r = await start({ port, foreground: !bg });
       if (bg) { console.log("  gateway started in the background on " + r.base); break; }
-      // Foreground: hold the process until interrupted.
-      await new Promise(() => { });
+      if (r.alreadyRunning || !r.child) break;
+      // Foreground: wait for the gateway child to exit, forwarding termination signals.
+      const code = await new Promise((resolve) => {
+        const stop = (sig) => { try { r.child.kill(sig); } catch { } };
+        const onInt = () => stop("SIGINT");
+        const onTerm = () => stop("SIGTERM");
+        process.on("SIGINT", onInt);
+        process.on("SIGTERM", onTerm);
+        r.child.once("exit", (exitCode, signal) => {
+          process.off("SIGINT", onInt);
+          process.off("SIGTERM", onTerm);
+          resolve(signal ? 0 : (exitCode ?? 0));
+        });
+      });
+      if (code) process.exitCode = code;
     } catch (e) { console.error("modelmesh start: " + e.message); process.exitCode = 1; }
     break;
   }
